@@ -4,7 +4,7 @@ All notable changes to the Promptcellar plugin for Claude Code. The on-disk
 [PLF format](https://github.com/dominiek/promptcellar-format) has its own
 changelog.
 
-## Unreleased
+## v0.8.0 — 2026-12-10
 
 - **Personal details are redacted in place instead of dropping the prompt.**
   A built-in PII match (email, phone number, card number, IBAN, US SSN) used
@@ -15,7 +15,8 @@ changelog.
   checked before), redacted before it's cut to length. The IDs of the patterns
   that fired are listed in the new `x_promptcellar.redacted` field.
   `.promptcellarallow` still exempts a prompt. Secrets and
-  `.promptcellarignore` matches still produce an `excluded` stub.
+  `.promptcellarignore` matches still produce an `excluded` stub. Thanks
+  [@andrewplummer](https://github.com/andrewplummer) (#16).
 
 ## v0.7.0 — 2026-05-19
 
