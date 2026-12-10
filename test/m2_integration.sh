@@ -208,8 +208,8 @@ PATTERN=$(python3 -c "import json; print(json.loads(open('$F').readline()).get('
 [ "$PATTERN" = "team-deny" ] && pass "team .promptcellarignore wins (pattern_id=team-deny)" || fail "expected team-deny, got $PATTERN"
 validate_jsonl "$F"
 
-# ─── M2.9: PII layer catches a Luhn-valid credit card ────────────────────────
-echo "[M2.9] PII layer excludes a Luhn-valid credit card number"
+# ─── M2.9: PII layer replaces a Luhn-valid credit card ───────────────────────
+echo "[M2.9] PII layer replaces a Luhn-valid credit card number with [redacted]"
 SID=m2-pii-cc-aaaa-bbbb-cccc-dddddddddddd
 TP=/tmp/pc-m2-test-9.transcript.jsonl
 D=$(mkrepo /tmp/pc-m2-test-9)
@@ -218,12 +218,15 @@ D=$(mkrepo /tmp/pc-m2-test-9)
 run_session_start '{"session_id":"'$SID'","transcript_path":"'$TP'","cwd":"'$D'","permission_mode":"default","hook_event_name":"SessionStart","model":"claude-opus-4-7[1m]","source":"startup"}'
 # Visa test card 4111-1111-1111-1111 — Luhn-valid.
 run_prompt '{"session_id":"'$SID'","transcript_path":"'$TP'","cwd":"'$D'","permission_mode":"default","hook_event_name":"UserPromptSubmit","prompt":"customer paid with 4111111111111111 last week"}'
+run_stop '{"session_id":"'$SID'","transcript_path":"'$TP'","cwd":"'$D'","permission_mode":"default","hook_event_name":"Stop","last_assistant_message":"ok","stop_hook_active":false}'
 
 F=$(find "$D/.prompts" -name '*.jsonl' | head -1)
-PATTERN=$(python3 -c "import json; print(json.loads(open('$F').readline()).get('excluded',{}).get('pattern_id','-'))")
-[ "$PATTERN" = "credit-card" ] && pass "PII pattern_id=credit-card" || fail "expected credit-card, got $PATTERN"
-HAS_PROMPT=$(python3 -c "import json; print('yes' if 'prompt' in json.loads(open('$F').readline()) else 'no')")
-[ "$HAS_PROMPT" = "no" ] && pass "stub omits prompt text (CC not leaked)" || fail "stub contains prompt"
+PROMPT=$(python3 -c "import json; print(json.loads(open('$F').readline()).get('prompt','-'))")
+[ "$PROMPT" = "customer paid with [redacted] last week" ] && pass "card replaced in place (CC not leaked)" || fail "expected redacted prompt, got $PROMPT"
+REDACTED=$(python3 -c "import json; print(','.join(json.loads(open('$F').readline()).get('x_promptcellar',{}).get('redacted',[])))")
+[ "$REDACTED" = "credit-card" ] && pass "x_promptcellar.redacted=[credit-card]" || fail "expected credit-card, got $REDACTED"
+HAS_EXCLUDED=$(python3 -c "import json; print('yes' if 'excluded' in json.loads(open('$F').readline()) else 'no')")
+[ "$HAS_EXCLUDED" = "no" ] && pass "no excluded stub (full record written)" || fail "unexpected excluded stub"
 validate_jsonl "$F"
 
 # ─── M2.10: PII Luhn validator rejects 16-digit non-cards ────────────────────

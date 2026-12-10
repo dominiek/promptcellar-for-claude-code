@@ -107,7 +107,7 @@ Enable/disable resolves through three layers, most-restrictive wins:
 
 ## Log redaction
 
-Promptcellar treats every prompt as a log line and runs a built-in **log-redaction** matcher against it before the record is written. When a prompt matches a known secret or PII shape, the captured record is replaced with an `excluded` stub: the timeline preserves the gap (you can see capture was skipped) but the prompt text never touches `.prompts/`.
+Promptcellar treats every prompt as a log line and runs a built-in **log-redaction** matcher against it before the record is written. When a prompt matches a known secret shape or a `.promptcellarignore` pattern, the captured record is replaced with an `excluded` stub: the timeline preserves the gap (you can see capture was skipped) but the prompt text never touches `.prompts/`. Personal details (PII) are handled differently: each one is replaced with `[redacted]` in place, and the rest of the prompt is captured as usual.
 
 The matcher composes four layers, evaluated in order:
 
@@ -115,7 +115,7 @@ The matcher composes four layers, evaluated in order:
 | --- | --- | --- | --- |
 | 1 | `.promptcellarignore` | Team-authored, committed | everything |
 | 2 | **Built-in secret rules** | Vendored gitleaks default config (MIT) | overridden by allow |
-| 3 | **Built-in PII rules** | Hand-rolled in [`internal/plfignore/pii.go`](./internal/plfignore/pii.go) | overridden by allow |
+| 3 | **Built-in PII rules** (replace in place, don't exclude) | Hand-rolled in [`internal/plfignore/pii.go`](./internal/plfignore/pii.go) | overridden by allow |
 | 4 | `.promptcellarallow` | Team-authored, committed | only narrows the built-in layers — never `.promptcellarignore` |
 
 ### Built-in secret rules (always on)
@@ -136,7 +136,13 @@ Gitleaks ships zero PII rules, so a small hand-rolled layer fills that gap. Each
 | `email-address` | RFC-5322-lite email addresses | regex only |
 | `phone-number` | International (`+CC …`) and US (`(XXX) XXX-XXXX` / `XXX-XXX-XXXX`) | regex only |
 
-The patterns and validators live in [`internal/plfignore/pii.go`](./internal/plfignore/pii.go). Pattern IDs surface in `excluded.pattern_id` so downstream consumers can bucket-count by category.
+Each match is replaced with `[redacted]` in the prompt and in `outcome.summary` (the reply is redacted before it's cut to length), and the IDs of the patterns that fired are listed in the record's `x_promptcellar.redacted`:
+
+```
+{ "prompt": "send the invoice to [redacted]", "x_promptcellar": { "redacted": ["email-address"] }, ... }
+```
+
+The patterns and validators live in [`internal/plfignore/pii.go`](./internal/plfignore/pii.go).
 
 ### Team additions: `.promptcellarignore` (committed)
 

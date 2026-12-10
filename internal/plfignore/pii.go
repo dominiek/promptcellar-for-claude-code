@@ -17,7 +17,8 @@ import (
 // for IBANs. Without checksums, generic 16-digit / IBAN-shaped regexes
 // false-positive aggressively on order numbers, transaction IDs, etc.
 //
-// IDs match `[A-Za-z0-9_-]+` per PLF schema for `excluded.pattern_id`.
+// IDs match `[A-Za-z0-9_-]+`; they are listed in a record's
+// `x_promptcellar.redacted` when their matches were replaced.
 
 type piiPattern struct {
 	ID          string
@@ -170,22 +171,6 @@ func stripNonDigits(s string) string {
 		}
 	}
 	return b.String()
-}
-
-// matchPII returns the first PII pattern that fires (and survives validation)
-// against text. Returns "" / false if nothing matches.
-func matchPII(text string) (id string, ok bool) {
-	for _, p := range piiPatterns {
-		hit := p.Regex.FindString(text)
-		if hit == "" {
-			continue
-		}
-		if p.Validate != nil && !p.Validate(hit) {
-			continue
-		}
-		return p.ID, true
-	}
-	return "", false
 }
 
 // PIIDescriptions exposes the catalog for `pc-cli doctor` / future tooling.

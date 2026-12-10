@@ -7,6 +7,7 @@ import (
 
 	"promptcellar/internal/gitsnap"
 	"promptcellar/internal/plf"
+	"promptcellar/internal/plfignore"
 	"promptcellar/internal/pricing"
 	"promptcellar/internal/transcript"
 )
@@ -63,7 +64,12 @@ func BuildRecord(s *State, cwd, root, transcriptPath string) *plf.Record {
 		rec.Parent = &plf.Parent{PromptID: s.LastPromptID}
 	}
 
-	rec.Outcome = buildOutcome(p, cwd)
+	matcher, _ := plfignore.LoadAll(root)
+	outcome, summaryRedacted := buildOutcome(p, cwd, matcher)
+	rec.Outcome = outcome
+	if redacted := mergeIDs(p.Redacted, summaryRedacted); len(redacted) > 0 {
+		rec.XPromptcellar = &plf.XPromptcellar{Redacted: redacted}
+	}
 	if p.StopSeen {
 		rec.Enrichments = buildEnrichments(p, model, transcriptPath)
 	}
@@ -71,17 +77,21 @@ func BuildRecord(s *State, cwd, root, transcriptPath string) *plf.Record {
 	return rec
 }
 
-func buildOutcome(p *Pending, cwd string) *plf.Outcome {
+// buildOutcome also returns the PII pattern IDs replaced in the summary. The
+// whole reply is redacted before it is cut to length, so a cut can't leave
+// half an address that no longer matches.
+func buildOutcome(p *Pending, cwd string, matcher *plfignore.Matcher) (*plf.Outcome, []string) {
 	o := &plf.Outcome{}
+	var redacted []string
 	switch {
 	case !p.StopSeen:
 		o.Status = plf.StatusInterrupted
 	case p.ToolErrored:
 		o.Status = plf.StatusErrored
-		o.Summary = truncate(p.LastAssistantMessage, summaryMaxChars)
+		o.Summary, redacted = summarize(p.LastAssistantMessage, matcher)
 	default:
 		o.Status = plf.StatusCompleted
-		o.Summary = truncate(p.LastAssistantMessage, summaryMaxChars)
+		o.Summary, redacted = summarize(p.LastAssistantMessage, matcher)
 	}
 
 	if len(p.FilesTouched) > 0 {
@@ -90,7 +100,26 @@ func buildOutcome(p *Pending, cwd string) *plf.Outcome {
 	if commits := gitsnap.CommitsSinceSha(cwd, p.GitHeadCommit); len(commits) > 0 {
 		o.Commits = commits
 	}
-	return o
+	return o, redacted
+}
+
+func summarize(message string, matcher *plfignore.Matcher) (string, []string) {
+	redactedText, ids := matcher.Redact(message)
+	return truncate(redactedText, summaryMaxChars), ids
+}
+
+// mergeIDs joins two ID lists, keeping each ID once, in first-seen order.
+func mergeIDs(a, b []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, id := range append(append([]string{}, a...), b...) {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
 }
 
 func buildEnrichments(p *Pending, model, transcriptPath string) *plf.Enrichments {

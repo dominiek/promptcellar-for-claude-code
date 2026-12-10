@@ -169,80 +169,106 @@ func TestLayeredGitleaksCatchesCommonSecrets(t *testing.T) {
 	}
 }
 
-// ─── PII layer: catches PII shapes with checksum validation where applicable ─
+// ─── PII layer: replaces PII shapes in place, with checksum validation where applicable ─
 
-func TestLayeredPIICreditCardLuhn(t *testing.T) {
-	dir := t.TempDir()
+func redact(t *testing.T, dir, in string) (string, []string) {
+	t.Helper()
 	m, _ := LoadAll(dir)
+	if got := m.Match(in); got.Excluded {
+		t.Fatalf("input=%q  PII must not exclude the prompt, got %+v", in, got)
+	}
+	return m.Redact(in)
+}
+
+func TestRedactPIICreditCardLuhn(t *testing.T) {
+	dir := t.TempDir()
 
 	// Visa test card 4111-1111-1111-1111 — Luhn-valid.
-	got := m.Match("paid with 4111111111111111 last week")
-	if !got.Excluded || got.Source != SourcePII || got.PatternID != "credit-card" {
-		t.Errorf("expected PII credit-card match, got %+v", got)
+	out, ids := redact(t, dir, "paid with 4111111111111111 last week")
+	if out != "paid with [redacted] last week" || len(ids) != 1 || ids[0] != "credit-card" {
+		t.Errorf("expected the card replaced, got %q %v", out, ids)
 	}
 
-	// Same shape, last digit changed — Luhn invalid. Should NOT match.
-	got = m.Match("order id 4111111111111112 looks similar but isn't a card")
-	if got.Excluded {
-		t.Errorf("expected Luhn validation to reject FP, got %+v", got)
+	// Same shape, last digit changed — Luhn invalid. Left as it is.
+	in := "order id 4111111111111112 looks similar but isn't a card"
+	out, ids = redact(t, dir, in)
+	if out != in || len(ids) != 0 {
+		t.Errorf("expected Luhn validation to leave it, got %q %v", out, ids)
 	}
 }
 
-func TestLayeredPIIIBANChecksum(t *testing.T) {
+func TestRedactPIIIBANChecksum(t *testing.T) {
 	dir := t.TempDir()
-	m, _ := LoadAll(dir)
 
 	// GB82WEST12345698765432 — canonical valid IBAN (UK example, MOD-97 = 1).
-	got := m.Match("send to GB82WEST12345698765432 by Friday")
-	if !got.Excluded || got.PatternID != "iban" {
-		t.Errorf("expected IBAN match, got %+v", got)
+	out, ids := redact(t, dir, "send to GB82WEST12345698765432 by Friday")
+	if out != "send to [redacted] by Friday" || len(ids) != 1 || ids[0] != "iban" {
+		t.Errorf("expected the IBAN replaced, got %q %v", out, ids)
 	}
 
 	// Same length / format, deliberately corrupt check digits.
-	got = m.Match("not actually an iban: GB99WEST12345698765432")
-	if got.Excluded {
-		t.Errorf("expected MOD-97 to reject corrupted IBAN, got %+v", got)
+	in := "not actually an iban: GB99WEST12345698765432"
+	if out, _ := redact(t, dir, in); out != in {
+		t.Errorf("expected MOD-97 to leave a corrupted IBAN, got %q", out)
 	}
 }
 
-func TestLayeredPIISSN(t *testing.T) {
+func TestRedactPIISSN(t *testing.T) {
 	dir := t.TempDir()
-	m, _ := LoadAll(dir)
 
-	got := m.Match("ssn on file: 123-45-6789")
-	if !got.Excluded || got.PatternID != "us-ssn" {
-		t.Errorf("expected SSN match, got %+v", got)
+	out, ids := redact(t, dir, "ssn on file: 123-45-6789")
+	if out != "ssn on file: [redacted]" || len(ids) != 1 || ids[0] != "us-ssn" {
+		t.Errorf("expected the SSN replaced, got %q %v", out, ids)
 	}
 
 	// 000-area is reserved, regex itself rejects.
-	got = m.Match("test data 000-12-3456 is not a real ssn")
-	if got.Excluded {
-		t.Errorf("expected regex to reject 000-area SSN, got %+v", got)
+	in := "test data 000-12-3456 is not a real ssn"
+	if out, _ := redact(t, dir, in); out != in {
+		t.Errorf("expected a 000-area SSN left, got %q", out)
 	}
 }
 
-func TestLayeredPIIEmail(t *testing.T) {
+func TestRedactPIIEmail(t *testing.T) {
 	dir := t.TempDir()
-	m, _ := LoadAll(dir)
-	got := m.Match("ping me at jane.doe+work@example.com if needed")
-	if !got.Excluded || got.PatternID != "email-address" {
-		t.Errorf("expected email match, got %+v", got)
+	out, ids := redact(t, dir, "ping me at jane.doe+work@example.com or bob@example.org if needed")
+	if out != "ping me at [redacted] or [redacted] if needed" {
+		t.Errorf("expected both addresses replaced, got %q", out)
+	}
+	if len(ids) != 1 || ids[0] != "email-address" {
+		t.Errorf("expected email-address once, got %v", ids)
 	}
 }
 
-func TestLayeredPIIPhone(t *testing.T) {
+func TestRedactPIIPhone(t *testing.T) {
 	dir := t.TempDir()
-	m, _ := LoadAll(dir)
 	cases := []string{
 		"call (555) 123-4567 tomorrow",
 		"international: +44 20 7946 0958 works too",
 		"or 555-123-4567 if local",
 	}
 	for _, in := range cases {
-		got := m.Match(in)
-		if !got.Excluded || got.PatternID != "phone-number" {
-			t.Errorf("input=%q  expected phone match, got %+v", in, got)
+		out, ids := redact(t, dir, in)
+		if !strings.Contains(out, Redaction) || len(ids) != 1 || ids[0] != "phone-number" {
+			t.Errorf("input=%q  expected the phone number replaced, got %q %v", in, out, ids)
 		}
+	}
+}
+
+func TestRedactPIISeveralKinds(t *testing.T) {
+	dir := t.TempDir()
+	out, ids := redact(t, dir, "jane@example.com paid with 4111111111111111")
+	if out != "[redacted] paid with [redacted]" {
+		t.Errorf("expected both replaced, got %q", out)
+	}
+	if strings.Join(ids, ",") != "credit-card,email-address" {
+		t.Errorf("expected IDs in catalog order, got %v", ids)
+	}
+}
+
+func TestRedactNilMatcher(t *testing.T) {
+	var m *Matcher
+	if out, ids := m.Redact("jane@example.com"); out != "jane@example.com" || ids != nil {
+		t.Errorf("a nil matcher changes nothing, got %q %v", out, ids)
 	}
 }
 
@@ -271,10 +297,10 @@ id: docs-examples
 		t.Errorf("expected gitleaks to fire when allow doesn't match, got %+v", got)
 	}
 
-	// Allow also overrides PII.
-	got = m.Match("test fixture in docs/payment-tests.md uses 4111111111111111")
-	if got.Excluded {
-		t.Errorf("expected allow to override PII layer, got %+v", got)
+	// Allow also exempts a prompt from PII redaction.
+	in := "test fixture in docs/payment-tests.md uses 4111111111111111"
+	if out, ids := m.Redact(in); out != in || len(ids) != 0 {
+		t.Errorf("expected allow to leave the prompt as it is, got %q %v", out, ids)
 	}
 }
 

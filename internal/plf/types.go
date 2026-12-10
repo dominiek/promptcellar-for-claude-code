@@ -31,6 +31,15 @@ type Record struct {
 	Outcome     *Outcome     `json:"outcome,omitempty"`
 	Enrichments *Enrichments `json:"enrichments,omitempty"`
 	Excluded    *Excluded    `json:"excluded,omitempty"`
+	// XPromptcellar holds this tool's own additions, namespaced under
+	// x_<tool> as the spec asks of tool-specific extensions.
+	XPromptcellar *XPromptcellar `json:"x_promptcellar,omitempty"`
+}
+
+// XPromptcellar: Redacted lists the IDs of the built-in PII patterns whose
+// matches were replaced with "[redacted]" in prompt or outcome.summary.
+type XPromptcellar struct {
+	Redacted []string `json:"redacted,omitempty"`
 }
 
 // Excluded marks a stub record written when the prompt matched a

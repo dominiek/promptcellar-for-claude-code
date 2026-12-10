@@ -1,6 +1,7 @@
 // Package plfignore implements Promptcellar's log-redaction matcher: it
-// decides whether a prompt is captured normally or replaced with an
-// `excluded` stub per spec §4.
+// decides whether a prompt is captured normally, captured with its personal
+// details replaced by "[redacted]", or replaced with an `excluded` stub per
+// spec §4.
 //
 // "Log redaction" is the term-of-art for stripping secrets and PII out of a
 // log stream as it flows through. We borrow the framing here even though
@@ -13,10 +14,14 @@
 //  1. .promptcellarignore (team-authored deny list, committed)
 //                                                  — always wins.
 //  2. Built-in secret rules (vendored gitleaks default config — 222 rules,
-//                            MIT, see vendor/gitleaks/) +
+//                            MIT, see vendor/gitleaks/)
+//                                                  — overridden by allow.
 //     Built-in PII rules    (hand-rolled in pii.go — credit card / Luhn,
 //                            IBAN / MOD-97, US SSN, email, phone)
-//                                                  — overridden by allow.
+//                                                  — overridden by allow. These
+//                                                    don't exclude the prompt:
+//                                                    Redact replaces each match
+//                                                    with "[redacted]".
 //  3. .promptcellarallow (team-authored exception list, committed)
 //                                                  — only narrows the
 //                                                    built-in layer; never
@@ -56,7 +61,6 @@ type MatchSource string
 const (
 	SourceIgnore   MatchSource = "ignore"
 	SourceGitleaks MatchSource = "gitleaks"
-	SourcePII      MatchSource = "pii"
 )
 
 // Result of evaluating a prompt against the layered matcher.
@@ -96,8 +100,9 @@ func LoadAll(cwd string) (*Matcher, error) {
 	}, nil
 }
 
-// Match evaluates a prompt against the layered matcher and returns a Result.
-// On no match, Result.Excluded is false; the caller captures normally.
+// Match evaluates a prompt against the layers that exclude it (ignore, then
+// gitleaks) and returns a Result. On no match, Result.Excluded is false; the
+// caller captures the prompt, passing it through Redact first.
 func (m *Matcher) Match(text string) Result {
 	if m == nil {
 		return Result{}
@@ -111,13 +116,39 @@ func (m *Matcher) Match(text string) Result {
 		}
 		return Result{Excluded: true, PatternID: id, Source: SourceGitleaks}
 	}
-	if id, ok := matchPIIWith(m.pii, text); ok {
-		if _, allowed := matchAny(m.allow, text); allowed {
-			return Result{}
-		}
-		return Result{Excluded: true, PatternID: id, Source: SourcePII}
-	}
 	return Result{}
+}
+
+// Redaction is what each piece of personal detail the PII layer finds is
+// replaced with.
+const Redaction = "[redacted]"
+
+// Redact replaces every built-in PII match in text with Redaction, and returns
+// the new text with the IDs of the patterns that fired, each once, in catalog
+// order. A .promptcellarallow match anywhere in the text leaves it untouched,
+// the same way allow exempts a prompt from the gitleaks layer.
+func (m *Matcher) Redact(text string) (string, []string) {
+	if m == nil {
+		return text, nil
+	}
+	if _, allowed := matchAny(m.allow, text); allowed {
+		return text, nil
+	}
+	var ids []string
+	for _, p := range m.pii {
+		hit := false
+		text = p.Regex.ReplaceAllStringFunc(text, func(match string) string {
+			if p.Validate != nil && !p.Validate(match) {
+				return match
+			}
+			hit = true
+			return Redaction
+		})
+		if hit {
+			ids = append(ids, p.ID)
+		}
+	}
+	return text, ids
 }
 
 // Counts returns the active pattern counts per layer. Used by doctor.
@@ -137,22 +168,6 @@ func matchAny(patterns []Pattern, text string) (string, bool) {
 		if p.Regex.MatchString(text) {
 			return p.ID, true
 		}
-	}
-	return "", false
-}
-
-// matchPIIWith is matchPII but takes the slice as a parameter so the
-// per-Matcher field (which can be swapped in tests) is honoured.
-func matchPIIWith(patterns []piiPattern, text string) (id string, ok bool) {
-	for _, p := range patterns {
-		hit := p.Regex.FindString(text)
-		if hit == "" {
-			continue
-		}
-		if p.Validate != nil && !p.Validate(hit) {
-			continue
-		}
-		return p.ID, true
 	}
 	return "", false
 }

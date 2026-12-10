@@ -44,6 +44,8 @@ type Pending struct {
 	CompletedAt          *time.Time `json:"completed_at,omitempty"`
 	FilesTouched         []string   `json:"files_touched,omitempty"`
 	ToolErrored          bool       `json:"tool_errored,omitempty"`
+	// Redacted lists the PII pattern IDs whose matches were replaced in Prompt.
+	Redacted []string `json:"redacted,omitempty"`
 }
 
 func StatePath(cwd, sessionID string) string {

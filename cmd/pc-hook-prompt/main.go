@@ -6,7 +6,8 @@
 //     flush the prior as outcome.status="interrupted".
 //   - Match the new prompt against `.promptcellarignore`. If matched, write
 //     an `excluded` stub immediately and return without buffering.
-//   - Otherwise capture a fresh git snapshot and buffer the new prompt.
+//   - Otherwise replace its personal details (built-in PII rules) with
+//     "[redacted]", capture a fresh git snapshot and buffer the new prompt.
 //   - Always print "{}" and exit 0.
 package main
 
@@ -64,17 +65,17 @@ func main() {
 		switch r.Source {
 		case plfignore.SourceGitleaks:
 			reason = "matched built-in secret rule (override via .promptcellarallow)"
-		case plfignore.SourcePII:
-			reason = "matched built-in PII rule (override via .promptcellarallow)"
 		}
 		_ = capture.WriteExcludedStub(root, capture.PromptsRoot(root), state, reason, r.PatternID)
 		return
 	}
 
+	prompt, redacted := matcher.Redact(p.Prompt)
 	snap := gitsnap.Read(p.Cwd)
 	state.Pending = &capture.Pending{
 		ID:            plf.NewID(),
-		Prompt:        p.Prompt,
+		Prompt:        prompt,
+		Redacted:      redacted,
 		SubmittedAt:   time.Now().UTC(),
 		GitBranch:     snap.Branch,
 		GitHeadCommit: snap.HeadCommit,
